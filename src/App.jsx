@@ -224,15 +224,17 @@ function buildSchedule(order, cfg, liveWaits) {
             ? Math.max(3, Math.round(rawWait * entry.expressFactor))
             : rawWait);
       const total = closed ? 0 : wait + entry.dur;
+      const endMins = cur + total;
       items.push({
         type: "ride", ride: entry, wait, isLive: liveIsRelevant, startMins: cur,
-        endMins: cur + total, closed,
+        endMins, closed, overflowsClose: !closed && endMins > cfg.closeMins,
       });
       if (!closed) cur += total;
       lastLand = entry.land;
     } else if (entry.kind === "fixedmeet") {
-      items.push({ type: "fixedmeet", meet: entry, startMins: cur, endMins: cur + entry.dur });
-      cur += entry.dur;
+      const endMins = cur + entry.dur;
+      items.push({ type: "fixedmeet", meet: entry, startMins: cur, endMins, overflowsClose: endMins > cfg.closeMins });
+      cur = endMins;
       lastLand = entry.land;
     } else if (entry.kind === "show") {
       const showMins = entry.chosenMins ?? cur;
@@ -240,8 +242,10 @@ function buildSchedule(order, cfg, liveWaits) {
       if (waitGap > 0) {
         items.push({ type: "showgap", startMins: cur, endMins: showMins });
       }
-      items.push({ type: "show", show: entry, startMins: Math.max(cur, showMins), endMins: Math.max(cur, showMins) + entry.dur });
-      cur = Math.max(cur, showMins) + entry.dur;
+      const startAt = Math.max(cur, showMins);
+      const endMins = startAt + entry.dur;
+      items.push({ type: "show", show: entry, startMins: startAt, endMins, overflowsClose: endMins > cfg.closeMins });
+      cur = endMins;
       lastLand = entry.land;
     }
   }
@@ -492,74 +496,76 @@ function PlanTab({ order, setOrder, cfg, liveWaits, schedule }) {
         </div>
       )}
 
-      {order.map((entry, idx) => {
-        const item = schedule.items.find(i =>
-          (i.type === "ride" && i.ride.id === entry.id) ||
-          (i.type === "fixedmeet" && i.meet.id === entry.id) ||
-          (i.type === "show" && i.show.id === entry.id)
-        );
-        if (!item) return null;
-
-        const walkBefore = schedule.items[schedule.items.indexOf(item) - 1];
-        const isWalk = walkBefore?.type === "walk";
+      {schedule.items.map((item, itemIdx) => {
+        if (item.type === "walk") {
+          return (
+            <div key={"w" + itemIdx} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 4px", fontSize: 11, color: "#a8a494" }}>
+              <span>🚶</span><span>{item.endMins - item.startMins} min walk{item.toExit ? " to exit" : ""}</span>
+            </div>
+          );
+        }
+        if (item.type === "showgap") {
+          return (
+            <div key={"g" + itemIdx} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 4px", fontSize: 11, color: "#a8a494" }}>
+              <span>⏳</span><span>{item.endMins - item.startMins} min until showtime</span>
+            </div>
+          );
+        }
+        if (item.type === "break") {
+          return (
+            <div key={"b" + itemIdx} style={{ background: "#FEF3C7", border: "1.5px solid #FDE68A", borderRadius: 14, padding: 14, marginBottom: 10, textAlign: "center" }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#92400E" }}>🏨 Hotel Break</div>
+              <div style={{ fontSize: 11, color: "#92400E", marginTop: 2 }}>{fmt12(item.startMins)} → back at the park {fmt12(item.endMins)}</div>
+            </div>
+          );
+        }
+        // ride / fixedmeet / show
         const land = item.type === "ride" ? item.ride.land : item.type === "fixedmeet" ? item.meet.land : item.show.land;
-
+        const uid = item.type === "ride" ? "ride-" + item.ride.id : item.type === "fixedmeet" ? "meet-" + item.meet.id : "show-" + item.show.id;
+        const idx = order.findIndex(o => o.uid === uid);
         return (
-          <div key={entry.uid}>
-            {isWalk && (
-              <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 4px", fontSize: 11, color: "#a8a494" }}>
-                <span>🚶</span><span>{walkBefore.endMins - walkBefore.startMins} min walk{walkBefore.toExit ? " to exit" : ""}</span>
-              </div>
-            )}
-            <div style={{
-              background: "#fff", border: "1.5px solid #e8e5de", borderRadius: 14,
-              padding: 14, marginBottom: 10, display: "flex", gap: 10, alignItems: "center",
-              opacity: item.closed ? 0.5 : 1,
-            }}>
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <button onClick={() => moveUp(idx)} disabled={idx === 0} style={arrowStyle(idx === 0)}>▲</button>
-                <button onClick={() => moveDown(idx)} disabled={idx === order.length - 1} style={arrowStyle(idx === order.length - 1)}>▼</button>
-              </div>
+          <div key={uid} style={{
+            background: "#fff", border: item.overflowsClose ? "1.5px solid #FCA5A5" : "1.5px solid #e8e5de", borderRadius: 14,
+            padding: 14, marginBottom: 10, display: "flex", gap: 10, alignItems: "center",
+            opacity: item.closed ? 0.5 : 1,
+          }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <button onClick={() => moveUp(idx)} disabled={idx === 0} style={arrowStyle(idx === 0)}>▲</button>
+              <button onClick={() => moveDown(idx)} disabled={idx === order.length - 1} style={arrowStyle(idx === order.length - 1)}>▼</button>
+            </div>
 
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 800, color: "#1a1a2e", marginBottom: 5 }}>
-                  {item.type === "ride" ? item.ride.name : item.type === "fixedmeet" ? item.meet.name : item.show.name}
-                </div>
-                <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-                  <LandTag land={land} />
-                  {item.type === "ride" && item.ride.minH > 0 && <Chip label={`${item.ride.minH}"+`} color="#8a8798" />}
-                  {item.type === "ride" && item.closed && <Chip label="Closed today" color="#DC2626" />}
-                  {item.type === "ride" && !item.closed && (
-                    <Chip label={`${item.wait} min wait${item.isLive ? " · live" : ""}`} color={waitColor(item.wait)} />
-                  )}
-                  {item.type === "ride" && cfg.hasExpress && item.ride.expressFactor == null && (
-                    <Chip label="No Express" color="#DC2626" />
-                  )}
-                </div>
-                {(item.type === "ride" && item.ride.tip) && (
-                  <div style={{ fontSize: 11, color: "#8a8798", marginTop: 6, lineHeight: 1.4 }}>💡 {item.ride.tip}</div>
-                )}
-                {(item.type === "fixedmeet") && (
-                  <div style={{ fontSize: 11, color: "#8a8798", marginTop: 6, lineHeight: 1.4 }}>💡 {item.meet.tip}</div>
-                )}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 800, color: "#1a1a2e", marginBottom: 5 }}>
+                {item.type === "ride" ? item.ride.name : item.type === "fixedmeet" ? item.meet.name : item.show.name}
               </div>
+              <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                <LandTag land={land} />
+                {item.type === "ride" && item.ride.minH > 0 && <Chip label={`${item.ride.minH}"+`} color="#8a8798" />}
+                {item.type === "ride" && item.closed && <Chip label="Closed today" color="#DC2626" />}
+                {item.type === "ride" && !item.closed && (
+                  <Chip label={`${item.wait} min wait${item.isLive ? " · live" : ""}`} color={waitColor(item.wait)} />
+                )}
+                {item.type === "ride" && cfg.hasExpress && item.ride.expressFactor == null && (
+                  <Chip label="No Express" color="#DC2626" />
+                )}
+                {item.overflowsClose && <Chip label="⚠️ After closing" color="#DC2626" />}
+              </div>
+              {(item.type === "ride" && item.ride.tip) && (
+                <div style={{ fontSize: 11, color: "#8a8798", marginTop: 6, lineHeight: 1.4 }}>💡 {item.ride.tip}</div>
+              )}
+              {(item.type === "fixedmeet") && (
+                <div style={{ fontSize: 11, color: "#8a8798", marginTop: 6, lineHeight: 1.4 }}>💡 {item.meet.tip}</div>
+              )}
+            </div>
 
-              <div style={{ textAlign: "right", flexShrink: 0 }}>
-                {!item.closed && <div style={{ fontSize: 13, fontWeight: 900, color: LAND_META[land].color }}>{fmt12(item.startMins)}</div>}
-                {!item.closed && <div style={{ fontSize: 10, color: "#a8a494", marginTop: 1 }}>{fmt12(item.endMins)}</div>}
-                <button onClick={() => removeItem(idx)} style={{ background: "none", border: "none", color: "#DC2626", fontSize: 11, fontWeight: 700, cursor: "pointer", marginTop: 6 }}>Remove</button>
-              </div>
+            <div style={{ textAlign: "right", flexShrink: 0 }}>
+              {!item.closed && <div style={{ fontSize: 13, fontWeight: 900, color: LAND_META[land].color }}>{fmt12(item.startMins)}</div>}
+              {!item.closed && <div style={{ fontSize: 10, color: "#a8a494", marginTop: 1 }}>{fmt12(item.endMins)}</div>}
+              <button onClick={() => removeItem(idx)} style={{ background: "none", border: "none", color: "#DC2626", fontSize: 11, fontWeight: 700, cursor: "pointer", marginTop: 6 }}>Remove</button>
             </div>
           </div>
         );
       })}
-
-      {cfg.hotelBreak && schedule.items.some(i => i.type === "break") && (
-        <div style={{ background: "#FEF3C7", border: "1.5px solid #FDE68A", borderRadius: 14, padding: 14, marginBottom: 10, textAlign: "center" }}>
-          <div style={{ fontSize: 13, fontWeight: 800, color: "#92400E" }}>🏨 Hotel Break</div>
-          <div style={{ fontSize: 11, color: "#92400E", marginTop: 2 }}>Back at the park at {fmt12(cfg.breakEndMins)}</div>
-        </div>
-      )}
 
       {order.length > 0 && (
         <div style={{ textAlign: "center", padding: "10px 0 18px", fontSize: 12, color: "#8a8798" }}>
