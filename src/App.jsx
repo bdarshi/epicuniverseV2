@@ -189,6 +189,7 @@ function buildSchedule(order, cfg, liveWaits) {
   let lastLand = null;
   let brokeYet = false;
   const items = [];
+  const nowHour = new Date().getHours() + new Date().getMinutes() / 60;
 
   for (const entry of order) {
     // hotel break trigger
@@ -214,12 +215,17 @@ function buildSchedule(order, cfg, liveWaits) {
       const closed = liveWaits[entry.id]?.isOpen === false;
       const hourFloat = cur / 60;
       const live = liveWaits[entry.id];
-      const wait = closed ? 0 : (live ? (cfg.hasExpress && entry.expressFactor != null
-                    ? Math.max(3, Math.round(live.wait * entry.expressFactor)) : live.wait)
-                    : effectiveWait(entry, hourFloat, cfg.hasExpress));
+      // Only trust live data if this ride's SCHEDULED time is close to right now —
+      // otherwise a ride slotted for 2pm would wrongly show this morning's live wait.
+      const liveIsRelevant = live && Math.abs(hourFloat - nowHour) <= 1;
+      const rawWait = liveIsRelevant ? live.wait : curveWait(entry, hourFloat);
+      const wait = closed ? 0
+        : (cfg.hasExpress && entry.expressFactor != null
+            ? Math.max(3, Math.round(rawWait * entry.expressFactor))
+            : rawWait);
       const total = closed ? 0 : wait + entry.dur;
       items.push({
-        type: "ride", ride: entry, wait, isLive: !!live, startMins: cur,
+        type: "ride", ride: entry, wait, isLive: liveIsRelevant, startMins: cur,
         endMins: cur + total, closed,
       });
       if (!closed) cur += total;
@@ -263,7 +269,6 @@ function LandTag({ land }) {
    SETUP SCREEN
 ──────────────────────────────────────────────────────────────────────── */
 function SetupScreen({ onStart }) {
-  const [riders, setRiders] = useState([{ name: "Rider 1", height: 54 }]);
   const [hasExpress, setHasExpress] = useState(false);
   const [hotelBreak, setHotelBreak] = useState(false);
   const [breakStart, setBreakStart] = useState("12:00");
@@ -276,178 +281,159 @@ function SetupScreen({ onStart }) {
     return h * 60 + m;
   };
 
-  const addRider = () => setRiders([...riders, { name: `Rider ${riders.length + 1}`, height: 54 }]);
-  const removeRider = (i) => setRiders(riders.filter((_, idx) => idx !== i));
-  const updateRider = (i, field, val) => {
-    const copy = [...riders];
-    copy[i] = { ...copy[i], [field]: val };
-    setRiders(copy);
-  };
-
-  const shortestHeight = Math.min(...riders.map(r => r.height));
+  // portal positions around the hub, matching real relative layout
+  const portals = [
+    { land: "Ministry of Magic", angle: -55 },
+    { land: "Super Nintendo World", angle: -15 },
+    { land: "Isle of Berk", angle: 35 },
+    { land: "Dark Universe", angle: 100 },
+  ];
+  const R = 92;
 
   return (
-    <div style={{ minHeight: "100vh", background: "#FFFDF7", padding: "24px 16px 40px" }}>
-      <div style={{ textAlign: "center", marginBottom: 24 }}>
-        <div style={{ fontSize: 34, marginBottom: 4 }}>✨</div>
-        <h1 style={{ fontSize: 24, fontWeight: 900, color: "#1a1a2e" }}>Epic Universe Day Planner</h1>
-        <p style={{ fontSize: 13, color: "#8a8798", marginTop: 4 }}>Set up your day, then build your plan</p>
-      </div>
+    <div style={{ minHeight: "100vh", background: "#FFFDF7" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@1,500;1,600&family=Manrope:wght@500;700;800&display=swap');
+        @keyframes twinkle { 0%,100%{opacity:.3} 50%{opacity:1} }
+        @keyframes pulseGlow { 0%,100%{ box-shadow: 0 0 0 0 rgba(129,140,248,0.5);} 50%{ box-shadow: 0 0 0 10px rgba(129,140,248,0);} }
+        .epic-hero-title { font-family:'Fraunces', serif; font-style:italic; }
+        .epic-body { font-family:'Manrope', sans-serif; }
+      `}</style>
 
-      {/* Riders */}
-      <div style={{ background: "#fff", border: "1.5px solid #e8e5de", borderRadius: 16, padding: 16, marginBottom: 14 }}>
-        <div style={{ fontSize: 13, fontWeight: 900, color: "#1a1a2e", marginBottom: 10 }}>👨‍👩‍👧‍👦 Who's riding?</div>
-        {riders.map((r, i) => (
-          <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
-            <input value={r.name} onChange={e => updateRider(i, "name", e.target.value)}
-              style={{ flex: 1, fontSize: 14, padding: "10px 12px", borderRadius: 10, border: "1.5px solid #e8e5de" }} />
-            <input type="number" value={r.height} onChange={e => updateRider(i, "height", Number(e.target.value))}
-              style={{ width: 70, fontSize: 14, padding: "10px 8px", borderRadius: 10, border: "1.5px solid #e8e5de", textAlign: "center" }} />
-            <span style={{ fontSize: 11, color: "#8a8798" }}>in</span>
-            {riders.length > 1 && (
-              <button onClick={() => removeRider(i)} style={{ background: "none", border: "none", color: "#DC2626", fontSize: 18, cursor: "pointer" }}>×</button>
-            )}
-          </div>
-        ))}
-        <button onClick={addRider} style={{
-          width: "100%", padding: 10, borderRadius: 10, border: "1.5px dashed #c9c5b8",
-          background: "none", color: "#8a8798", fontSize: 13, fontWeight: 700, cursor: "pointer", marginTop: 4,
-        }}>+ Add rider</button>
-      </div>
+      {/* ── COSMIC HERO ── */}
+      <div className="epic-body" style={{
+        position: "relative", overflow: "hidden",
+        background: "radial-gradient(ellipse at 50% 0%, #2b2560 0%, #14122b 55%, #0b0a1a 100%)",
+        padding: "36px 20px 70px", textAlign: "center",
+      }}>
+        {/* starfield */}
+        {Array.from({ length: 28 }).map((_, i) => {
+          const seed = (i * 37) % 100;
+          return (
+            <div key={i} style={{
+              position: "absolute", top: `${(seed * 2.6) % 90}%`, left: `${(i * 53) % 96}%`,
+              width: i % 5 === 0 ? 3 : 2, height: i % 5 === 0 ? 3 : 2, borderRadius: "50%",
+              background: "#fff", animation: `twinkle ${2 + (i % 4)}s ease-in-out infinite`,
+              animationDelay: `${(i % 7) * 0.3}s`,
+            }} />
+          );
+        })}
 
-      {/* Express + Hotel Break */}
-      <div style={{ background: "#fff", border: "1.5px solid #e8e5de", borderRadius: 16, padding: 16, marginBottom: 14 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: hotelBreak ? 14 : 0 }}>
-          <div>
-            <div style={{ fontSize: 13, fontWeight: 900, color: "#1a1a2e" }}>🎫 Express Pass</div>
-            <div style={{ fontSize: 11, color: "#8a8798", marginTop: 2 }}>~50% off most rides, varies by ride</div>
-          </div>
-          <button onClick={() => setHasExpress(!hasExpress)} style={{
-            padding: "7px 16px", borderRadius: 20, border: "none",
-            background: hasExpress ? "#05966918" : "#f0eee6", color: hasExpress ? "#059669" : "#8a8798",
-            fontSize: 12, fontWeight: 900, cursor: "pointer",
-          }}>{hasExpress ? "ON" : "OFF"}</button>
+        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 2, color: "#B4B0E8", textTransform: "uppercase", marginBottom: 8 }}>
+          Universal Epic Universe
         </div>
+        <h1 className="epic-hero-title" style={{ fontSize: 34, color: "#fff", lineHeight: 1.1, marginBottom: 4 }}>
+          Day Planner
+        </h1>
+        <div style={{ fontSize: 12, color: "#8f8ad0", marginBottom: 30 }}>Five worlds. One hub. Zero guesswork.</div>
+
+        {/* Hub & spoke diagram — the real park layout */}
+        <div style={{ position: "relative", width: 220, height: 190, margin: "0 auto" }}>
+          {portals.map(p => {
+            const rad = (p.angle * Math.PI) / 180;
+            const x = 110 + R * Math.cos(rad);
+            const y = 95 + R * Math.sin(rad) * 0.72;
+            const m = LAND_META[p.land];
+            return (
+              <div key={p.land}>
+                <svg style={{ position: "absolute", top: 0, left: 0, overflow: "visible", pointerEvents: "none" }} width="220" height="190">
+                  <line x1="110" y1="95" x2={x} y2={y} stroke={m.color} strokeOpacity="0.35" strokeWidth="1.5" strokeDasharray="3,4" />
+                </svg>
+                <div style={{
+                  position: "absolute", left: x - 22, top: y - 22, width: 44, height: 44, borderRadius: "50%",
+                  background: `${m.color}20`, border: `1.5px solid ${m.color}80`,
+                  display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18,
+                }}>{m.emoji}</div>
+                <div style={{
+                  position: "absolute", left: x - 32, top: y + 24, width: 64, textAlign: "center",
+                  fontSize: 9, fontWeight: 700, color: "#c8c4f0",
+                }}>{m.short}</div>
+              </div>
+            );
+          })}
+          {/* hub center */}
+          <div style={{
+            position: "absolute", left: 110 - 26, top: 95 - 26, width: 52, height: 52, borderRadius: "50%",
+            background: "radial-gradient(circle, #FDE68A, #F59E0B)", display: "flex", alignItems: "center",
+            justifyContent: "center", fontSize: 22, animation: "pulseGlow 2.6s ease-in-out infinite",
+          }}>✨</div>
+        </div>
+        <div style={{ fontSize: 10, color: "#8f8ad0", marginTop: 6 }}>Celestial Park — the hub every world connects through</div>
       </div>
 
-      <div style={{ background: "#fff", border: "1.5px solid #e8e5de", borderRadius: 16, padding: 16, marginBottom: 14 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: hotelBreak ? 14 : 0 }}>
-          <div>
-            <div style={{ fontSize: 13, fontWeight: 900, color: "#1a1a2e" }}>🏨 Hotel Break</div>
-            <div style={{ fontSize: 11, color: "#8a8798", marginTop: 2 }}>Midday rest, splits your day</div>
-          </div>
-          <button onClick={() => setHotelBreak(!hotelBreak)} style={{
-            padding: "7px 16px", borderRadius: 20, border: "none",
-            background: hotelBreak ? "#05966918" : "#f0eee6", color: hotelBreak ? "#059669" : "#8a8798",
-            fontSize: 12, fontWeight: 900, cursor: "pointer",
-          }}>{hotelBreak ? "ON" : "OFF"}</button>
-        </div>
-        {hotelBreak && (
-          <div style={{ display: "flex", gap: 10 }}>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 10, color: "#8a8798", marginBottom: 4, fontWeight: 700 }}>LEAVE PARK</div>
-              <input type="time" value={breakStart} onChange={e => setBreakStart(e.target.value)}
-                style={{ width: "100%", padding: 10, borderRadius: 10, border: "1.5px solid #e8e5de", fontSize: 14 }} />
+      {/* ── FORM ── */}
+      <div className="epic-body" style={{ padding: "20px 16px 40px", marginTop: -36 }}>
+        <div style={{ background: "#fff", border: "1.5px solid #e8e5de", borderRadius: 18, padding: 16, marginBottom: 12, boxShadow: "0 8px 24px rgba(20,18,40,0.06)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#1a1a2e" }}>🎫 Express Pass</div>
+              <div style={{ fontSize: 11, color: "#8a8798", marginTop: 2 }}>~50% off most rides, varies by ride</div>
             </div>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 10, color: "#8a8798", marginBottom: 4, fontWeight: 700 }}>BACK AT PARK</div>
-              <input type="time" value={breakEnd} onChange={e => setBreakEnd(e.target.value)}
-                style={{ width: "100%", padding: 10, borderRadius: 10, border: "1.5px solid #e8e5de", fontSize: 14 }} />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Hours */}
-      <div style={{ background: "#fff", border: "1.5px solid #e8e5de", borderRadius: 16, padding: 16, marginBottom: 24 }}>
-        <div style={{ fontSize: 13, fontWeight: 900, color: "#1a1a2e", marginBottom: 10 }}>🕐 Park Hours</div>
-        <div style={{ display: "flex", gap: 10 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 10, color: "#8a8798", marginBottom: 4, fontWeight: 700 }}>START</div>
-            <select value={startHour} onChange={e => setStartHour(Number(e.target.value))}
-              style={{ width: "100%", padding: 10, borderRadius: 10, border: "1.5px solid #e8e5de", fontSize: 14 }}>
-              {[8, 9, 10].map(h => <option key={h} value={h}>{fmt12(h * 60)}</option>)}
-            </select>
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 10, color: "#8a8798", marginBottom: 4, fontWeight: 700 }}>CLOSE</div>
-            <select value={closeHour} onChange={e => setCloseHour(Number(e.target.value))}
-              style={{ width: "100%", padding: 10, borderRadius: 10, border: "1.5px solid #e8e5de", fontSize: 14 }}>
-              {[19, 20, 21, 22].map(h => <option key={h} value={h}>{fmt12(h * 60)}</option>)}
-            </select>
+            <button onClick={() => setHasExpress(!hasExpress)} style={{
+              padding: "7px 16px", borderRadius: 20, border: "none",
+              background: hasExpress ? "#05966918" : "#f0eee6", color: hasExpress ? "#059669" : "#8a8798",
+              fontSize: 12, fontWeight: 900, cursor: "pointer",
+            }}>{hasExpress ? "ON" : "OFF"}</button>
           </div>
         </div>
-      </div>
 
-      <button onClick={() => onStart({
-        riders, hasExpress, hotelBreak,
-        breakStartMins: toMins(breakStart), breakEndMins: toMins(breakEnd),
-        startMins: startHour * 60, closeMins: closeHour * 60, shortestHeight,
-      })} style={{
-        width: "100%", padding: 16, borderRadius: 16, border: "none",
-        background: "linear-gradient(135deg,#818CF8,#6366F1)", color: "#fff",
-        fontSize: 15, fontWeight: 900, cursor: "pointer", boxShadow: "0 4px 20px rgba(99,102,241,0.3)",
-      }}>Build My Day →</button>
-    </div>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────────────
-   ADD-ON PICKER
-──────────────────────────────────────────────────────────────────────── */
-function AddPicker({ available, onAdd, onClose }) {
-  return (
-    <div style={{
-      position: "fixed", inset: 0, background: "rgba(20,18,30,0.4)", zIndex: 50,
-      display: "flex", alignItems: "flex-end",
-    }} onClick={onClose}>
-      <div style={{
-        background: "#FFFDF7", width: "100%", maxHeight: "80vh", overflowY: "auto",
-        borderRadius: "20px 20px 0 0", padding: "16px 16px 32px",
-      }} onClick={e => e.stopPropagation()}>
-        <div style={{ width: 40, height: 4, background: "#e0ddd2", borderRadius: 4, margin: "0 auto 14px" }} />
-        <div style={{ fontSize: 15, fontWeight: 900, marginBottom: 12, color: "#1a1a2e" }}>Add to your day</div>
-        {available.length === 0 && <div style={{ fontSize: 13, color: "#8a8798", textAlign: "center", padding: 20 }}>Everything's added!</div>}
-        {available.map(item => (
-          <div key={item.uid} onClick={() => onAdd(item)} style={{
-            display: "flex", justifyContent: "space-between", alignItems: "center",
-            padding: "12px 14px", borderRadius: 12, border: "1.5px solid #e8e5de",
-            marginBottom: 8, cursor: "pointer", background: "#fff",
-          }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13, fontWeight: 800, color: "#1a1a2e" }}>{item.name}</div>
-              <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
-                <LandTag land={item.land} />
-                {item.minH > 0 && <Chip label={`${item.minH}"+`} color="#8a8798" />}
-                {item.kind === "ride" && item.expressFactor === null && <Chip label="No Express" color="#DC2626" />}
-                {item.kind === "show" && <Chip label="Show" color="#818CF8" />}
-                {item.kind === "fixedmeet" && <Chip label="Meet & Greet" color="#DC2626" />}
+        <div style={{ background: "#fff", border: "1.5px solid #e8e5de", borderRadius: 18, padding: 16, marginBottom: 12, boxShadow: "0 8px 24px rgba(20,18,40,0.06)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: hotelBreak ? 14 : 0 }}>
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#1a1a2e" }}>🏨 Hotel Break</div>
+              <div style={{ fontSize: 11, color: "#8a8798", marginTop: 2 }}>Midday rest, splits your day</div>
+            </div>
+            <button onClick={() => setHotelBreak(!hotelBreak)} style={{
+              padding: "7px 16px", borderRadius: 20, border: "none",
+              background: hotelBreak ? "#05966918" : "#f0eee6", color: hotelBreak ? "#059669" : "#8a8798",
+              fontSize: 12, fontWeight: 900, cursor: "pointer",
+            }}>{hotelBreak ? "ON" : "OFF"}</button>
+          </div>
+          {hotelBreak && (
+            <div style={{ display: "flex", gap: 10 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 10, color: "#8a8798", marginBottom: 4, fontWeight: 700 }}>LEAVE PARK</div>
+                <input type="time" value={breakStart} onChange={e => setBreakStart(e.target.value)}
+                  style={{ width: "100%", padding: 10, borderRadius: 10, border: "1.5px solid #e8e5de", fontSize: 14 }} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 10, color: "#8a8798", marginBottom: 4, fontWeight: 700 }}>BACK AT PARK</div>
+                <input type="time" value={breakEnd} onChange={e => setBreakEnd(e.target.value)}
+                  style={{ width: "100%", padding: 10, borderRadius: 10, border: "1.5px solid #e8e5de", fontSize: 14 }} />
               </div>
             </div>
-            <div style={{ fontSize: 20, color: "#c9c5b8", marginLeft: 10 }}>+</div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────────────
-   SHOW TIME PICKER (for shows only — pick which slot)
-──────────────────────────────────────────────────────────────────────── */
-function ShowTimePicker({ show, onPick, onClose }) {
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(20,18,30,0.4)", zIndex: 60, display: "flex", alignItems: "flex-end" }} onClick={onClose}>
-      <div style={{ background: "#FFFDF7", width: "100%", borderRadius: "20px 20px 0 0", padding: 16 }} onClick={e => e.stopPropagation()}>
-        <div style={{ fontSize: 15, fontWeight: 900, marginBottom: 12 }}>{show.name} — pick a showtime</div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          {show.times.map(t => (
-            <button key={t} onClick={() => onPick(t)} style={{
-              padding: "10px 16px", borderRadius: 10, border: "1.5px solid #e8e5de",
-              background: "#fff", fontSize: 13, fontWeight: 800, cursor: "pointer",
-            }}>{t}</button>
-          ))}
+          )}
         </div>
+
+        <div style={{ background: "#fff", border: "1.5px solid #e8e5de", borderRadius: 18, padding: 16, marginBottom: 24, boxShadow: "0 8px 24px rgba(20,18,40,0.06)" }}>
+          <div style={{ fontSize: 13, fontWeight: 800, color: "#1a1a2e", marginBottom: 10 }}>🕐 Park Hours</div>
+          <div style={{ display: "flex", gap: 10 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 10, color: "#8a8798", marginBottom: 4, fontWeight: 700 }}>START</div>
+              <select value={startHour} onChange={e => setStartHour(Number(e.target.value))}
+                style={{ width: "100%", padding: 10, borderRadius: 10, border: "1.5px solid #e8e5de", fontSize: 14 }}>
+                {[8, 9, 10].map(h => <option key={h} value={h}>{fmt12(h * 60)}</option>)}
+              </select>
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 10, color: "#8a8798", marginBottom: 4, fontWeight: 700 }}>CLOSE</div>
+              <select value={closeHour} onChange={e => setCloseHour(Number(e.target.value))}
+                style={{ width: "100%", padding: 10, borderRadius: 10, border: "1.5px solid #e8e5de", fontSize: 14 }}>
+                {[19, 20, 21, 22].map(h => <option key={h} value={h}>{fmt12(h * 60)}</option>)}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <button onClick={() => onStart({
+          hasExpress, hotelBreak,
+          breakStartMins: toMins(breakStart), breakEndMins: toMins(breakEnd),
+          startMins: startHour * 60, closeMins: closeHour * 60,
+        })} style={{
+          width: "100%", padding: 16, borderRadius: 16, border: "none",
+          background: "linear-gradient(135deg,#818CF8,#6366F1)", color: "#fff",
+          fontSize: 15, fontWeight: 900, cursor: "pointer", boxShadow: "0 4px 20px rgba(99,102,241,0.3)",
+        }}>Build My Day →</button>
       </div>
     </div>
   );
@@ -457,8 +443,8 @@ function ShowTimePicker({ show, onPick, onClose }) {
    PLAN TAB
 ──────────────────────────────────────────────────────────────────────── */
 function PlanTab({ order, setOrder, cfg, liveWaits, schedule }) {
-  const [showPicker, setShowPicker] = useState(false);
-  const [pendingShow, setPendingShow] = useState(null);
+  const [trayOpen, setTrayOpen] = useState(true);
+  const [expandedShow, setExpandedShow] = useState(null);
 
   const allPossible = useMemo(() => [
     ...RIDES.map(r => ({ ...r, kind: "ride", uid: "ride-" + r.id })),
@@ -484,41 +470,31 @@ function PlanTab({ order, setOrder, cfg, liveWaits, schedule }) {
   const removeItem = (idx) => setOrder(order.filter((_, i) => i !== idx));
 
   const addItem = (item) => {
-    if (item.kind === "show") {
-      setPendingShow(item);
-      setShowPicker(false);
-    } else {
-      setOrder([...order, item]);
-      setShowPicker(false);
-    }
+    setOrder([...order, item]);
+    setExpandedShow(null);
   };
 
-  const pickShowTime = (timeStr) => {
-    // parse "10:30am" style into minutes
+  const pickShowTime = (show, timeStr) => {
     const m = timeStr.match(/(\d+):(\d+)(am|pm)/);
     let h = parseInt(m[1]), min = parseInt(m[2]);
     if (m[3] === "pm" && h !== 12) h += 12;
     if (m[3] === "am" && h === 12) h = 0;
-    setOrder([...order, { ...pendingShow, chosenMins: h * 60 + min }]);
-    setPendingShow(null);
+    setOrder([...order, { ...show, chosenMins: h * 60 + min }]);
+    setExpandedShow(null);
   };
 
-  const rideItems = schedule.items.filter(i => i.type === "ride");
-  const rideIdxMap = {};
-  let ri = 0;
-
   return (
-    <div style={{ padding: "12px 14px 100px" }}>
+    <div style={{ padding: "12px 14px 40px" }}>
       {schedule.items.length === 0 && (
-        <div style={{ textAlign: "center", padding: "40px 20px", color: "#8a8798" }}>
+        <div style={{ textAlign: "center", padding: "30px 20px 10px", color: "#8a8798" }}>
           <div style={{ fontSize: 32, marginBottom: 8 }}>🎢</div>
-          <div style={{ fontSize: 14 }}>Tap "Add to your day" to start building your schedule</div>
+          <div style={{ fontSize: 14 }}>Tap anything below to add it to your day</div>
         </div>
       )}
 
       {order.map((entry, idx) => {
         const item = schedule.items.find(i =>
-          (i.type === "ride" && i.ride.id === entry.id && !i.consumed) ||
+          (i.type === "ride" && i.ride.id === entry.id) ||
           (i.type === "fixedmeet" && i.meet.id === entry.id) ||
           (i.type === "show" && i.show.id === entry.id)
         );
@@ -526,6 +502,7 @@ function PlanTab({ order, setOrder, cfg, liveWaits, schedule }) {
 
         const walkBefore = schedule.items[schedule.items.indexOf(item) - 1];
         const isWalk = walkBefore?.type === "walk";
+        const land = item.type === "ride" ? item.ride.land : item.type === "fixedmeet" ? item.meet.land : item.show.land;
 
         return (
           <div key={entry.uid}>
@@ -549,7 +526,7 @@ function PlanTab({ order, setOrder, cfg, liveWaits, schedule }) {
                   {item.type === "ride" ? item.ride.name : item.type === "fixedmeet" ? item.meet.name : item.show.name}
                 </div>
                 <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-                  <LandTag land={item.type === "ride" ? item.ride.land : item.type === "fixedmeet" ? item.meet.land : item.show.land} />
+                  <LandTag land={land} />
                   {item.type === "ride" && item.ride.minH > 0 && <Chip label={`${item.ride.minH}"+`} color="#8a8798" />}
                   {item.type === "ride" && item.closed && <Chip label="Closed today" color="#DC2626" />}
                   {item.type === "ride" && !item.closed && (
@@ -568,7 +545,7 @@ function PlanTab({ order, setOrder, cfg, liveWaits, schedule }) {
               </div>
 
               <div style={{ textAlign: "right", flexShrink: 0 }}>
-                {!item.closed && <div style={{ fontSize: 13, fontWeight: 900, color: LAND_META[item.type === "ride" ? item.ride.land : item.type === "fixedmeet" ? item.meet.land : item.show.land].color }}>{fmt12(item.startMins)}</div>}
+                {!item.closed && <div style={{ fontSize: 13, fontWeight: 900, color: LAND_META[land].color }}>{fmt12(item.startMins)}</div>}
                 {!item.closed && <div style={{ fontSize: 10, color: "#a8a494", marginTop: 1 }}>{fmt12(item.endMins)}</div>}
                 <button onClick={() => removeItem(idx)} style={{ background: "none", border: "none", color: "#DC2626", fontSize: 11, fontWeight: 700, cursor: "pointer", marginTop: 6 }}>Remove</button>
               </div>
@@ -584,18 +561,65 @@ function PlanTab({ order, setOrder, cfg, liveWaits, schedule }) {
         </div>
       )}
 
-      <div style={{ textAlign: "center", padding: "16px 0", fontSize: 12, color: "#8a8798" }}>
-        Done around {fmt12(schedule.endMins)}
+      {order.length > 0 && (
+        <div style={{ textAlign: "center", padding: "10px 0 18px", fontSize: 12, color: "#8a8798" }}>
+          Done around {fmt12(schedule.endMins)}
+        </div>
+      )}
+
+      {/* ── INLINE ADD-ON TRAY ── */}
+      <div style={{ marginTop: 8 }}>
+        <div onClick={() => setTrayOpen(!trayOpen)} style={{
+          padding: "12px 14px", borderRadius: trayOpen ? "12px 12px 0 0" : 12,
+          background: "#fff", border: "1.5px solid #e8e5de", borderBottom: trayOpen ? "none" : "1.5px solid #e8e5de",
+          display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer",
+        }}>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 900, color: "#1a1a2e" }}>+ Add to your day</div>
+            <div style={{ fontSize: 10, color: "#a8a494", marginTop: 2 }}>{available.length} available · tap to add</div>
+          </div>
+          <div style={{ fontSize: 14, color: "#c9c5b8" }}>{trayOpen ? "▲" : "▼"}</div>
+        </div>
+        {trayOpen && (
+          <div style={{ borderRadius: "0 0 12px 12px", border: "1.5px solid #e8e5de", borderTop: "none", overflow: "hidden" }}>
+            {available.length === 0 && (
+              <div style={{ padding: 16, textAlign: "center", fontSize: 12, color: "#a8a494" }}>Everything's added!</div>
+            )}
+            {available.map((item, i) => (
+              <div key={item.uid}>
+                <div onClick={() => item.kind === "show" ? setExpandedShow(expandedShow === item.uid ? null : item.uid) : addItem(item)}
+                  style={{
+                    display: "flex", justifyContent: "space-between", alignItems: "center",
+                    padding: "11px 14px", background: i % 2 === 0 ? "#fff" : "#FAFAF7",
+                    borderTop: i > 0 ? "1px solid #f0edd6" : "none", cursor: "pointer",
+                  }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 800, color: "#1a1a2e" }}>{item.name}</div>
+                    <div style={{ display: "flex", gap: 5, marginTop: 4, flexWrap: "wrap" }}>
+                      <LandTag land={item.land} />
+                      {item.minH > 0 && <Chip label={`${item.minH}"+`} color="#8a8798" />}
+                      {item.kind === "ride" && item.expressFactor === null && <Chip label="No Express" color="#DC2626" />}
+                      {item.kind === "show" && <Chip label="Show · pick a time" color="#818CF8" />}
+                      {item.kind === "fixedmeet" && <Chip label="Meet & Greet" color="#DC2626" />}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 18, color: "#c9c5b8", marginLeft: 10 }}>{item.kind === "show" ? (expandedShow === item.uid ? "▲" : "▼") : "+"}</div>
+                </div>
+                {item.kind === "show" && expandedShow === item.uid && (
+                  <div style={{ padding: "10px 14px 14px", background: "#FAFAF7", display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {item.times.map(t => (
+                      <button key={t} onClick={() => pickShowTime(item, t)} style={{
+                        padding: "8px 12px", borderRadius: 9, border: "1.5px solid #e8e5de",
+                        background: "#fff", fontSize: 12, fontWeight: 800, cursor: "pointer",
+                      }}>{t}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
-
-      <button onClick={() => setShowPicker(true)} style={{
-        position: "fixed", bottom: 76, left: 16, right: 16, padding: 15, borderRadius: 16, border: "none",
-        background: "linear-gradient(135deg,#818CF8,#6366F1)", color: "#fff", fontSize: 14, fontWeight: 900,
-        cursor: "pointer", boxShadow: "0 4px 20px rgba(99,102,241,0.35)",
-      }}>+ Add to your day</button>
-
-      {showPicker && <AddPicker available={available} onAdd={addItem} onClose={() => setShowPicker(false)} />}
-      {pendingShow && <ShowTimePicker show={pendingShow} onPick={pickShowTime} onClose={() => setPendingShow(null)} />}
     </div>
   );
 }
